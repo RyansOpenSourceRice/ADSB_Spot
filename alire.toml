@@ -1,0 +1,26 @@
+name = "adsb_spot"
+description = "Independent Ada/SPARK Mode S / ADS-B 1090ES decoder"
+version = "0.1.0"
+tags = ["spark", "ads-b", "mode-s", "decoder", "1090es", "cpr", "safety-critical"]
+licenses = "Apache-2.0"
+website = "https://github.com/RyansOpenSourceRice/ADSB_Spot"
+
+authors = ["Ryan"]
+maintainers = ["Ryan <ryan@example.com>"]
+maintainers-logins = ["RyansOpenSourceRice"]
+
+[[depends-on]]
+gnatprove = "^16.1.0"
+
+[[depends-on]]
+aunit = "^26.0.0"
+
+[[depends-on]]
+spark_bits = "^0.1.0"
+
+[[actions]]
+type = "test"
+command = ["sh", "scripts/alr-test.sh"]
+
+[[pins]]
+spark_bits = { url='https://github.com/RyansOpenSourceRice/spark-bits.git', commit='01692eebd6458c8bc973158135998e1ee0564a03' }

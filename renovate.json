@@ -1,0 +1,18 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "dependencyDashboard": true,
+  "automerge": false,
+  "minimumReleaseAge": "7 days",
+  "ignoreScripts": true,
+  "osvVulnerabilityAlerts": true,
+  "pinDigests": true,
+  "managers": ["github-actions", "dockerfile", "docker-compose"],
+  "packageRules": [
+    {
+      "matchUpdateTypes": ["patch", "digest"],
+      "matchManagers": ["github-actions"],
+      "automerge": true
+    }
+  ]
+}

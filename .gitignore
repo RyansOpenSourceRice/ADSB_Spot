@@ -1,5 +1,18 @@
-# Object file
+# Object files
 *.o
 
 # Ada Library Information
 *.ali
+
+# GNAT build artefacts
+/obj/
+/lib/
+/bin/
+
+# Alire workspace artefacts (pins live in alire.toml, not here)
+/alire/
+/config/
+
+# Editor / OS noise
+*~
+.DS_Store
