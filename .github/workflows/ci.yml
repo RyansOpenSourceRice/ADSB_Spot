@@ -40,7 +40,7 @@ jobs:
       - uses: actions/checkout@v6
       - name: Install OpenGrep
         run: |
-          curl -fsSL https://raw.githubusercontent.com/opengrep/opengrep/main/install.sh | sh -s -- -v v2.1.0
+          curl -fsSL https://raw.githubusercontent.com/opengrep/opengrep/main/install.sh | bash -s -- -v v2.1.0
           echo "$HOME/.opengrep/cli/latest" >> "$GITHUB_PATH"
       - run: opengrep scan --config auto --sarif --output opengrep.sarif . || true
       - run: |
