@@ -32,3 +32,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   `DF_24` (Comm-D is identified by its `11` prefix, not a 5-bit code).
 - `ADSB_Spot.Decoder.Frame_Info` now exposes CF, ME, MB, KE/ND/MD, and
   `Is_TISB_Fine`; addressed replies still require `Validate_Addressed`.
+- CI: pinned GitHub Actions to full commit SHAs and installed OpenGrep
+  from a checksum-verified release asset (no `curl | sh`), clearing the
+  Opengrep supply-chain warnings.
