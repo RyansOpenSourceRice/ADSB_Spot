@@ -31,6 +31,16 @@ jobs:
       - run: alr build
       - run: alr test
 
+  prove:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+      - uses: alire-project/setup-alire@v6.0.0
+      - run: alr build
+      - run: sh scripts/prove-silver.sh
+
   sast:
     runs-on: ubuntu-latest
     permissions:

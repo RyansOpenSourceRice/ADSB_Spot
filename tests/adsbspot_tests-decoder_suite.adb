@@ -17,8 +17,9 @@ with AUnit.Test_Suites;
 with ADSB_Spot; use ADSB_Spot;
 with ADSB_Spot.Decoder;
 with Adsbspot_Tests.Hex;
-with Interfaces;
+with Interfaces; use Interfaces;
 with Spark_Bits; use Spark_Bits;
+with Spark_Bits.CRC_Mode_S;
 
 package body Adsbspot_Tests.Decoder_Suite is
 
@@ -35,6 +36,8 @@ package body Adsbspot_Tests.Decoder_Suite is
    procedure Test_DF18_Dispatch (T : in out Test_Cases.Test_Case'Class);
    procedure Test_Short_Frame (T : in out Test_Cases.Test_Case'Class);
    procedure Test_DF20_Addressed (T : in out Test_Cases.Test_Case'Class);
+   procedure Test_Comm_B_Payload (T : in out Test_Cases.Test_Case'Class);
+   procedure Test_Comm_D_Payload (T : in out Test_Cases.Test_Case'Class);
 
    overriding function Name (T : Test) return Message_String is
    begin
@@ -56,7 +59,25 @@ package body Adsbspot_Tests.Decoder_Suite is
         (T, Test_Short_Frame'Access, "DF11 short dispatch");
       Registration.Register_Routine
         (T, Test_DF20_Addressed'Access, "DF20 addressed CRC");
+      Registration.Register_Routine
+        (T, Test_Comm_B_Payload'Access, "DF20 Comm-B MB payload");
+      Registration.Register_Routine
+        (T, Test_Comm_D_Payload'Access, "DF24..31 Comm-D fields");
    end Register_Tests;
+
+   procedure Put_Addressed_CRC
+     (Frame   : in out Byte_Array;
+      Address : ICAO_Address)
+   is
+      C : constant Spark_Bits.CRC_Mode_S.CRC_Value :=
+        Spark_Bits.CRC_Mode_S.Calculate (Frame (1 .. 11));
+      V : constant Unsigned_32 :=
+        Unsigned_32 (C) xor Unsigned_32 (Address);
+   begin
+      Frame (12) := Unsigned_8 (Shift_Right (V, 16) and 16#FF#);
+      Frame (13) := Unsigned_8 (Shift_Right (V, 8) and 16#FF#);
+      Frame (14) := Unsigned_8 (V and 16#FF#);
+   end Put_Addressed_CRC;
 
    procedure Test_DF17_Even (T : in out Test_Cases.Test_Case'Class) is
       pragma Unreferenced (T);
@@ -162,6 +183,50 @@ package body Adsbspot_Tests.Decoder_Suite is
       Assert (Ok_AA, "ICAO read ok");
       Assert (ICAO = 16#40621D#, "ICAO 40621D");
    end Test_Short_Frame;
+
+   procedure Test_Comm_B_Payload (T : in out Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      Frame : constant Byte_Array :=
+        Hex.To_Bytes ("A000083E202CC371C31DE0AA1CCF");
+      Info : ADSB_Spot.Decoder.Frame_Info;
+   begin
+      ADSB_Spot.Decoder.Decode_Frame (Frame, Info);
+      Assert (Info.DF = DF_20, "DF20");
+      Assert (Info.Has_MB, "MB exposed");
+      Assert (Info.MB = Frame (5 .. 11), "MB bytes 33..88");
+      Assert (not Info.Has_ICAO, "no clear-text address");
+      Assert (not Info.Ok, "addressed reply needs caller authentication");
+   end Test_Comm_B_Payload;
+
+   procedure Test_Comm_D_Payload (T : in out Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      --  DF24..31: first two bits are 1; 0xF5 gives raw DF 30,
+      --  KE=1 (bit 4), ND=5 (bits 5..8).
+      Frame : Byte_Array :=
+        [1 => 16#F5#, 2 => 16#11#, 3 => 16#22#, 4 => 16#33#,
+         5 => 16#44#, 6 => 16#55#, 7 => 16#66#, 8 => 16#77#,
+         9 => 16#88#, 10 => 16#99#, 11 => 16#AA#,
+         12 => 0, 13 => 0, 14 => 0];
+      Info : ADSB_Spot.Decoder.Frame_Info;
+      Ok, Wrong : Boolean;
+   begin
+      Put_Addressed_CRC (Frame, 16#40621D#);
+      ADSB_Spot.Decoder.Decode_Frame (Frame, Info);
+      Assert (Info.DF = DF_24, "DF24 family");
+      Assert (Info.DF_Raw = 30, "raw DF 30");
+      Assert (Info.KE, "KE=1");
+      Assert (Info.ND = 5, "ND=5");
+      Assert (Info.Has_MD, "MD exposed");
+      Assert (Info.MD = Frame (2 .. 11), "MD bytes 9..88");
+      Assert (not Info.Has_ICAO, "no clear-text address");
+      Assert (not Info.Ok, "Comm-D needs Validate_Addressed");
+      ADSB_Spot.Decoder.Validate_Addressed
+        (Frame, 16#40621D#, Ok);
+      Assert (Ok, "AP = CRC xor AA");
+      ADSB_Spot.Decoder.Validate_Addressed
+        (Frame, 16#000000#, Wrong);
+      Assert (not Wrong, "wrong address fails");
+   end Test_Comm_D_Payload;
 
    function Suite return AUnit.Test_Suites.Access_Test_Suite is
       use AUnit.Test_Suites;
