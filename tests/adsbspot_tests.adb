@@ -7,6 +7,8 @@ with Adsbspot_Tests.CPR_Suite;
 with Adsbspot_Tests.Altitude_Suite;
 with Adsbspot_Tests.Callsign_Suite;
 with Adsbspot_Tests.Velocity_Suite;
+with Adsbspot_Tests.Surface_Suite;
+with Adsbspot_Tests.Position_Suite;
 
 package body Adsbspot_Tests is
 
@@ -19,6 +21,8 @@ package body Adsbspot_Tests is
       Add_Test (Result'Access, Altitude_Suite.Suite);
       Add_Test (Result'Access, Callsign_Suite.Suite);
       Add_Test (Result'Access, Velocity_Suite.Suite);
+      Add_Test (Result'Access, Surface_Suite.Suite);
+      Add_Test (Result'Access, Position_Suite.Suite);
       return Result'Access;
    end Suite;
 

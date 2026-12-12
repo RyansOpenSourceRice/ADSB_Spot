@@ -3,7 +3,6 @@
 
 pragma SPARK_Mode (On);
 
-with Interfaces;
 with Spark_Bits.Cursor;
 with Spark_Bits.CRC_Mode_S;
 
@@ -16,7 +15,6 @@ package body ADSB_Spot.Decoder is
       Ok    : out Boolean)
    is
       use type Spark_Bits.Error_Kind;
-      use type Interfaces.Unsigned_32;
       Cur   : Spark_Bits.Cursor.Cursor := Spark_Bits.Cursor.First (Frame'Length);
       Value : Unsigned_32;
       Error : Spark_Bits.Error_Kind;
@@ -24,7 +22,7 @@ package body ADSB_Spot.Decoder is
       DF := DF_Unknown;
       Raw := 0;
       Ok := False;
-      Spark_Bits.Cursor.Read_U32 (Frame, Cur, 5, Value, Error);
+      Spark_Bits.Cursor.Peek_U32 (Frame, Cur, 5, Value, Error);
       if Error /= Spark_Bits.None then
          return;
       end if;
@@ -41,7 +39,6 @@ package body ADSB_Spot.Decoder is
       ICAO  : out ICAO_Address;
       Ok    : out Boolean)
    is
-      use type Interfaces.Unsigned_32;
       use type Spark_Bits.Error_Kind;
       Cur   : Spark_Bits.Cursor.Cursor := Spark_Bits.Cursor.First (Frame'Length);
       Value : Unsigned_32;
@@ -69,7 +66,7 @@ package body ADSB_Spot.Decoder is
       if Error /= Spark_Bits.None then
          return;
       end if;
-      Spark_Bits.Cursor.Read_U32 (Frame, Cur, 24, Value, Error);
+      Spark_Bits.Cursor.Peek_U32 (Frame, Cur, 24, Value, Error);
       if Error /= Spark_Bits.None then
          return;
       end if;
@@ -86,7 +83,6 @@ package body ADSB_Spot.Decoder is
       Ok    : out Boolean)
    is
       use type Spark_Bits.Error_Kind;
-      use type Interfaces.Unsigned_32;
       Cur   : Spark_Bits.Cursor.Cursor := Spark_Bits.Cursor.First (Frame'Length);
       Dummy : Unsigned_32;
       Value : Unsigned_32;
@@ -106,7 +102,7 @@ package body ADSB_Spot.Decoder is
       if Error /= Spark_Bits.None then
          return;
       end if;
-      Spark_Bits.Cursor.Read_U32 (Frame, Cur, 5, Value, Error);
+      Spark_Bits.Cursor.Peek_U32 (Frame, Cur, 5, Value, Error);
       if Error /= Spark_Bits.None then
          return;
       end if;
@@ -123,7 +119,6 @@ package body ADSB_Spot.Decoder is
              or else Frame'Length = Long_Frame_Bytes,
      Post => PI_Field'Result <= 16#FF_FFFF#
    is
-      use type Interfaces.Unsigned_32;
       B0 : constant Unsigned_32 := Unsigned_32 (Frame (Frame'Last - 2));
       B1 : constant Unsigned_32 := Unsigned_32 (Frame (Frame'Last - 1));
       B2 : constant Unsigned_32 := Unsigned_32 (Frame (Frame'Last));
@@ -147,9 +142,7 @@ package body ADSB_Spot.Decoder is
      (Frame : Spark_Bits.Byte_Array;
       Ok    : out Boolean)
    is
-      use type Interfaces.Unsigned_32;
    begin
-      Ok := False;
       Ok := (Unsigned_32 (CRC_Data (Frame)) = PI_Field (Frame));
    end Validate_Squitter;
 
@@ -165,7 +158,6 @@ package body ADSB_Spot.Decoder is
       A : constant Spark_Bits.CRC_Mode_S.CRC_Value :=
         Spark_Bits.CRC_Mode_S.CRC_Value (Unsigned_32 (Address));
    begin
-      Ok := False;
       Ok := ((C xor A) = P);
    end Validate_Addressed;
 
@@ -173,15 +165,15 @@ package body ADSB_Spot.Decoder is
      (Frame : Spark_Bits.Byte_Array;
       Info  : out Frame_Info)
    is
-      DF     : Downlink_Format := DF_Unknown;
-      Raw    : Natural := 0;
-      Ok_DF  : Boolean := False;
-      ICAO   : ICAO_Address := 0;
-      Ok_AA  : Boolean := False;
-      TC     : Type_Code := 0;
-      Ok_TC  : Boolean := False;
-      Ok_Sq  : Boolean := False;
-      Ok_Ad  : Boolean := False;
+      DF     : Downlink_Format;
+      Raw    : Natural;
+      Ok_DF  : Boolean;
+      ICAO   : ICAO_Address;
+      Ok_AA  : Boolean;
+      TC     : Type_Code;
+      Ok_TC  : Boolean;
+      Ok_Sq  : Boolean;
+      Ok_Ad  : Boolean;
    begin
       Info := (others => <>);
       Info.Is_Long_Frame := (Frame'Length = Long_Frame_Bytes);
@@ -201,18 +193,42 @@ package body ADSB_Spot.Decoder is
       Info.ICAO := ICAO;
       Info.Has_ICAO := Ok_AA;
 
+      if DF = DF_18 then
+         Info.CF :=
+           Natural (Unsigned_32 (Frame (Frame'First)) and 16#07#);
+         Info.Has_CF := True;
+      end if;
+
       if Info.Is_Long_Frame then
          Info.ME_Present := True;
          if DF = DF_17 or else DF = DF_18 then
             Get_Type_Code (Frame, TC, Ok_TC);
             Info.TC := TC;
             Info.Has_TC := Ok_TC;
+            Info.ME_Data :=
+              Frame (Frame'First + 4 .. Frame'First + 10);
+            Info.Has_ME_Data := True;
+         elsif DF = DF_20 or else DF = DF_21 then
+            --  Comm-B MB: bits 33..88 (7 bytes at offset 4).
+            Info.MB :=
+              Frame (Frame'First + 4 .. Frame'First + 10);
+            Info.Has_MB := True;
+         elsif DF = DF_24 then
+            --  Comm-D: KE = bit 4, ND = bits 5..8, MD = bits 9..88.
+            Info.KE :=
+              (Unsigned_32 (Frame (Frame'First)) and 16#10#) /= 0;
+            Info.ND :=
+              Natural (Unsigned_32 (Frame (Frame'First)) and 16#0F#);
+            Info.MD :=
+              Frame (Frame'First + 1 .. Frame'First + 10);
+            Info.Has_MD := True;
          end if;
       end if;
 
       Validate_Squitter (Frame, Ok_Sq);
       Info.CRC_Squitter_Ok := Ok_Sq;
 
+      Ok_Ad := False;
       if Ok_AA then
          Validate_Addressed (Frame, ICAO, Ok_Ad);
          Info.CRC_Addressed_Ok := Ok_Ad;
@@ -225,6 +241,9 @@ package body ADSB_Spot.Decoder is
             Info.Ok := Ok_Sq;
          when DF_0 | DF_4 | DF_5 | DF_20 | DF_21 =>
             Info.Ok := Ok_Ad;
+         when DF_24 =>
+            --  Comm-D carries AP; authenticate with Validate_Addressed.
+            Info.Ok := False;
          when others =>
             Info.Ok := False;
       end case;

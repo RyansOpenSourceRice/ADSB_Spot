@@ -8,7 +8,6 @@
 
 pragma SPARK_Mode (On);
 
-with Interfaces; use Interfaces;
 
 package ADSB_Spot.Callsign is
 
@@ -18,7 +17,7 @@ package ADSB_Spot.Callsign is
 
    type Callsign_Result is record
       Ok   : Boolean := False;
-      Text : Callsign_String := (others => ' ');
+      Text : Callsign_String := [others => ' '];
    end record;
 
    procedure Decode

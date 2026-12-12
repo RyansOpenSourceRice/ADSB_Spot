@@ -30,8 +30,7 @@ package ADSB_Spot.CPR is
 
    function NL (Lat : Long_Float) return Zone_Count
    with
-     Pre  => Lat in -90.0 .. 90.0,
-     Post => NL'Result in Zone_Count;
+     Pre => Lat >= -90.0 and then Lat <= 90.0;
 
    procedure Decode_Global
      (Even   : CPR_Frame;
@@ -40,5 +39,23 @@ package ADSB_Spot.CPR is
       Pos    : out Position)
    with
      Pre => (not Even.Odd and then Odd.Odd);
+
+   --  Surface global decode (NZ=19, 90-degree latitude cells). Surface
+   --  CPR is quadrant-ambiguous, so the caller supplies a reference
+   --  position (normally the receiver location). The nearest valid
+   --  quadrant is selected; a pair whose resolved latitudes fall in
+   --  different NL zones fails closed, as does a result outside
+   --  latitude -90..90 or longitude -180..180.
+   procedure Decode_Surface_Global
+     (Even    : CPR_Frame;
+      Odd     : CPR_Frame;
+      Latest  : CPR_Frame;
+      Ref_Lat : Long_Float;
+      Ref_Lon : Long_Float;
+      Pos     : out Position)
+   with
+     Pre => (not Even.Odd and then Odd.Odd)
+       and then Ref_Lat >= -90.0 and then Ref_Lat <= 90.0
+       and then Ref_Lon >= -180.0 and then Ref_Lon <= 180.0;
 
 end ADSB_Spot.CPR;

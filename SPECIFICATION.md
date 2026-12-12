@@ -11,8 +11,10 @@
 - Bit numbering is MSB-first within each byte (bit 0 = MSB of `Buf'First`),
   inherited from `Spark_Bits.Cursor`.
 - `Decode_Frame` dispatches on DF (first 5 bits):
-  `0 | 4 | 5 | 11 | 16 | 17 | 18 | 19 | 20 | 21 | 24` recognised;
-  anything else: `Ok := False`, `DF = DF_Unknown`.
+  `0 | 4 | 5 | 11 | 16 | 17 | 18 | 19 | 20 | 21 | 24..31` recognised;
+  anything else: `Ok := False`, `DF = DF_Unknown`. DF24..31 are all
+  Comm-D (ELM) and are reported as `DF_24` with the raw value in
+  `DF_Raw`.
 
 ## Decoder contract (`ADSB_Spot.Decoder`)
 
@@ -35,9 +37,17 @@
   (clear-text DFs only), ME-present flag (long frames), Type_Code when
   DF17/18, squitter check reported as `CRC_Squitter_Ok`. Top-level `Ok` is
   true only for self-validating frames (DF17/18, DF11 II=0) whose length,
-  DF, and squitter check all pass. Addressed replies (DF0/4/5/20/21) never
-  reach `Ok=True` here — authenticating them needs `Validate_Addressed`
-  with the caller-known address.
+  DF, and squitter check all pass. Addressed replies (DF0/4/5/20/21/24..31)
+  never reach `Ok=True` here — authenticating them needs
+  `Validate_Addressed` with the caller-known address.
+- Payload fields exposed by `Decode_Frame`:
+  `ME_Data` (7 bytes) for DF17/18, `CF` for DF18, `MB` (7 bytes) for
+  DF20/21, and `KE`/`ND`/`MD` (10 bytes) for DF24..31. The matching
+  `Has_*` flags say whether the field was present. Short frames leave
+  them zeroed and flagged absent.
+- `Is_TISB_Fine (Info)`: true for DF18 with CF=2. TIS-B coarse (CF=3)
+  and management (CF=4) are exposed as `CF` values but are not decoded
+  as position reports here.
 
 ## CPR contract (`ADSB_Spot.CPR`)
 
@@ -45,7 +55,14 @@
   `0 .. 131071` (17 bits) and the `Odd` flag as transmitted (F=0 even, F=1
   odd). Caller pairs them (same ICAO, < 10 s apart); the library does not
   track time.
-- Airborne only (NZ=15). Surface (NZ=19) is rejected (`Ok := False`).
+- `Decode_Global` is airborne (NZ=15). `Decode_Surface_Global` is
+  surface (NZ=19): 90-degree latitude cells, `max(NL-1, 1)` longitude
+  zones, and quadrant selection from a caller reference position
+  (`Ref_Lat` in -90..90, `Ref_Lon` in -180..180). Surface latitude is
+  chosen nearest the reference (with the -90/0/+90 special case);
+  longitude is moved by whole 90-degree quadrants towards the reference
+  and normalised to `[-180, 180)`. NL-zone mismatch, an out-of-range
+  latitude, or a non-finite/out-of-range longitude fails closed.
 - `NL (Lat)`: branch table over |lat| derived from the ICAO 9871 / RTCA
   DO-260B formula `floor(2*pi / arccos(1 - c/cos^2(lat)))`, `c=1-cos(pi/30)`
   (see Sun, The 1090MHz Riddle, Ch. 5). Boundaries rounded to 3 decimals;
@@ -66,13 +83,29 @@
 
 ## Altitude contract (`ADSB_Spot.Altitude`)
 
-- `Decode_Qbit (N : 0 .. 2047; Alt_Ft : out Integer; Ok)`: `Alt = N*25-1000`.
-  Range `-1000 .. 50175`.
-- `Decode_AC_13 (AC13 : Unsigned_32 range 0 .. 8191; ...)`:
-  Q = bit 4 of the field (0x10). Q=1 decodes via `Decode_Qbit` on bits
-  `N = ((AC13 and 16#0FE0#) / 32) * 1 ...` (11-bit N, exact mask in spec
-  comments); Q=0 returns `Supported := False, Ok := False`.
-- Never returns a Gillham number as if it were barometric.
+- `Alt_Result`: `Ok`, `Supported`, `Source` (`Barometric` | `Geometric`),
+  `Alt_Ft`, and `Alt_M` (GNSS metres; zero for barometric results).
+- `Decode_Qbit (N : 0 .. 2047; ...)`: `Alt = N*25-1000`, range
+  `-1000 .. 50175`, `Source = Barometric`.
+- `Decode_AC_13 (AC13 : 0 .. 8191; ...)`: M = bit 6, Q = bit 4.
+  - `M=1`: metric encoding is not implemented; `Supported := False`,
+    `Ok := False` (never reinterpret metric bits as feet).
+  - `M=0, Q=1`: remove M and Q, decode the 11-bit N with `Decode_Qbit`.
+  - `M=0, Q=0`: Gillham. Reorder the non-M/non-Q bits to
+    `D2 D4 A1 A2 A4 B1 B2 B4 C1 C2 C4`, Gray-decode the 8-bit and
+    3-bit halves, remap a 100-ft digit of 7 to 5, invert the 100-ft
+    digit for odd 500-ft counts, and return
+    `500*N500 + 100*N100 - 1300` ft. Codes with a 100-ft digit of
+    0/5/6, all-zero AC, all-zero C digits, or a result below -1200 ft
+    fail closed (`Ok := False`, `Supported := True`).
+- `Decode_AC_12 (AC12 : 0 .. 4095; ...)`: inserts M=0 at bit 6 and
+  reuses the AC13 Q/Gillham decoder. This is the ADS-B TC9..18 field.
+- `Decode_GNSS_Height (Meters : 0 .. 4095; ...)`: TC20..22 GNSS height
+  is a plain unsigned integer in metres; `Alt_M` is the raw value and
+  `Alt_Ft` is `round(Meters * 3.28084)`. Zero means unavailable
+  (`Ok := False`, `Supported := True`, `Source = Geometric`).
+- Never returns a Gillham number as if it were Q=1 linear, and never
+  returns a metric altitude as if it were feet.
 
 ## Callsign contract (`ADSB_Spot.Callsign`)
 
@@ -96,6 +129,33 @@
   (1023-1)*4 = 4088), `Supersonic` echo, `Vr_Fpm` meaningful only when
   `Vr_Available`. No heading/speed magnitude (caller-side trig).
 
+## Surface contract (`ADSB_Spot.Surface`)
+
+- `Decode_Movement (Movement : 0 .. 127; ...)`: ADS-B v2 (DO-260B)
+  piecewise-linear ground-speed table. Code 0 is `Ok=True,
+  Available=False`; code 1 is stopped (0 kt); codes 2..8 step 0.125 kt,
+  9..12 step 0.25 kt, 13..38 step 0.5 kt, 39..93 step 1 kt, 94..108
+  step 2 kt, 109..123 step 5 kt, and 124 means 175 kt or greater.
+  Reserved codes 125..127 fail closed (`Ok := False`).
+- `Decode (ME : 7 bytes; ...)`: requires TC5..8. Exposes TC, movement,
+  speed availability, track validity/degrees (`TRK * 360/128` when the
+  status bit is set), time-sync, odd/even, and the raw 17-bit CPR
+  latitude/longitude. A reserved movement code fails the whole message.
+- The CPR pair is decoded with `ADSB_Spot.CPR.Decode_Surface_Global`.
+
+## Position contract (`ADSB_Spot.Position`)
+
+- `Decode (ME : 7 bytes; ...)` reads BDS 0,5 fields shared by ADS-B and
+  TIS-B: TC, SS, SAF/NIC-B, 12-bit altitude, T, F, CPR lat/lon.
+  - TC9..18 -> `Source = Barometric`, altitude via `Decode_AC_12`.
+  - TC20..22 -> `Source = Geometric`, altitude via `Decode_GNSS_Height`
+    (TIS-B fine uses these type codes on DF18 CF=2).
+  - TC5..8 -> `Source = Surface`; altitude is not decoded here.
+  - TC0, TC1..4, TC19, reserved TCs, and short ME arrays fail closed.
+- `Ok` means the position fields decoded; altitude availability is
+  reported separately by `Altitude.Ok` (an all-zero altitude does not
+  invalidate a position report).
+
 ## Test vectors (all CRC-valid; cross-checked against Sun,
 The 1090MHz Riddle, CC BY-NC-SA 4.0 — our independent implementation
 uses the book's frames as vectors, not its text)
@@ -117,5 +177,18 @@ uses the book's frames as vectors, not its text)
   Vx=-8, Vy=-159, Vr=-832 fpm (book's answers).
 - `8D4840D6202CC371C32CE0576098` (Riddle Ch. 4): CRC-valid; TC4,
   sextets 11,12,13,49,48,50,51,32 -> "KLM1023 " (book's answer).
-- Altitude: N=1560 -> 38000 ft (Riddle Ch. 5 example: `110000111000`,
-  Q-bit removed -> 1560); Q=0 -> unsupported.
+- Altitude: AC12 `0xC38` / AC13 `0x1838` -> N=1560 -> 38000 ft
+  (Riddle Ch. 5 example: `110000111000`, Q-bit removed -> 1560).
+  DF4 `20001718029FCD` carries AC13 `0x1718` (Q=1) -> 36000 ft.
+  Gillham AC13 `0x0623` -> 50000 ft; AC13 `0x1100` has an invalid
+  100-ft digit and fails closed. GNSS height 1000 m -> 3281 ft.
+- Comm-B: `A000083E202CC371C31DE0AA1CCF` (DF20) exposes MB bytes
+  33..88; `A8001EBCFFFB23286004A73F6A5B` (DF21) likewise.
+- Surface: movement frames from the pyModeS v2 corpus decode to
+  0/1/7.5/8/15/70/100/175 kt at codes 0/1/24/25/39/94/109/124.
+  The LFBO pair `903a23ff426a38565950432ebf95` (even) /
+  `903a23ff426a4e65f7487a775d17` (odd), referenced at 43.63 N,
+  1.37 E, decodes to 43.62646 N, 1.37476 E (odd newest).
+- TIS-B fine: a synthetic DF18 CF=2 frame carrying TC20 with 500 m
+  GNSS height and recomputed parity; `Is_TISB_Fine` is true and
+  `Position.Decode` reports `Source = Geometric`, `Alt_M = 500`.
